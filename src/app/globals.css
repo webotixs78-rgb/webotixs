@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@config "../../tailwind.config.ts";
 
 @layer base {
   :root, html.light, .light {
@@ -909,6 +910,39 @@ html.light .portfolio-result-chip,
 html.light .portfolio-ambient-glow,
 .light .portfolio-ambient-glow {
   opacity: 0.2 !important;
+}
+
+.portfolio-card-title {
+  color: #FFFFFF;
+}
+
+.group:hover .portfolio-card-title {
+  color: #67E8F9;
+}
+
+html.light .portfolio-card-title,
+.light .portfolio-card-title {
+  color: #0F172A !important;
+}
+
+html.light .group:hover .portfolio-card-title,
+.light .group:hover .portfolio-card-title {
+  color: #2563EB !important;
+}
+
+html.light .portfolio-card-desc,
+.light .portfolio-card-desc {
+  color: #475569 !important;
+}
+
+html.light .portfolio-card-link,
+.light .portfolio-card-link {
+  color: #0284C7 !important;
+}
+
+html.light .portfolio-result-chip svg,
+.light .portfolio-result-chip svg {
+  color: #0284C7 !important;
 }
 
 html.light .faq-card,

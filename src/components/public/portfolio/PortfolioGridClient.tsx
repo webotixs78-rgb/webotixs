@@ -91,10 +91,10 @@ export default function PortfolioGridClient({ initialData }: { initialData: any[
 
                 {/* Card Content */}
                 <div className="p-7 space-y-4">
-                  <div className="font-display text-xl font-bold text-white group-hover:text-cyan-300 transition-colors duration-300 leading-snug">
+                  <div className="portfolio-card-title font-display text-xl font-bold transition-colors duration-300 leading-snug">
                     {project.title}
                   </div>
-                  <p className="text-[#94A3B8] text-sm leading-relaxed line-clamp-3">
+                  <p className="portfolio-card-desc text-[#94A3B8] text-sm leading-relaxed line-clamp-3">
                     {project.description}
                   </p>
 
@@ -121,7 +121,7 @@ export default function PortfolioGridClient({ initialData }: { initialData: any[
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2 text-cyan-400 text-sm font-semibold group-hover:underline">
+                <div className="portfolio-card-link flex items-center gap-2 text-cyan-400 text-sm font-semibold group-hover:underline">
                   View Project Breakdown
                   <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
                 </div>
