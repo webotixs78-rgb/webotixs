@@ -143,7 +143,7 @@ export default async function PortfolioDetailPage({ params }: Props) {
                   Key Results
                 </h2>
                 <ul className="space-y-3">
-                  {(project.results || []).map((res: string, i: number) => (
+                  {(Array.isArray(project.results) ? project.results : []).map((res: string, i: number) => (
                     <li key={i} className="flex items-start gap-2.5 text-text-gray text-sm font-semibold">
                       <span className="w-5 h-5 rounded-full bg-success/10 text-success flex items-center justify-center flex-shrink-0 mt-0.5">
                         ✓
@@ -158,7 +158,7 @@ export default async function PortfolioDetailPage({ params }: Props) {
               <ScrollReveal className="glass rounded-3xl p-6 border border-border/60">
                 <h2 className="font-display text-lg font-bold text-text-white mb-4">Technologies Used</h2>
                 <div className="flex flex-wrap gap-2">
-                  {(project.technologies || []).map((tech: string, idx: number) => (
+                  {(Array.isArray(project.technologies) ? project.technologies : []).map((tech: string, idx: number) => (
                     <span key={idx} className="px-3 py-1 bg-background rounded-lg text-text-gray text-xs border border-border/50 font-medium">
                       {tech}
                     </span>

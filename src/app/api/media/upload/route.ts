@@ -24,12 +24,27 @@ export async function POST(request: Request) {
         .from('media')
         .upload(filePath, buffer, {
           contentType: file.type || 'application/octet-stream',
+          cacheControl: '31536000',
           upsert: true,
         })
 
       if (uploadError) {
         console.error('[Supabase Storage Upload Error]:', uploadError)
-        return NextResponse.json({ success: false, error: uploadError.message || 'Upload failed' }, { status: 500 })
+        const errMsg = String((uploadError as any).message || (uploadError as any).error || '')
+        const isQuota =
+          (uploadError as any).status === 402 ||
+          (uploadError as any).statusCode === '402' ||
+          errMsg.includes('exceed_cached_egress_quota')
+        return NextResponse.json(
+          {
+            success: false,
+            quotaExceeded: isQuota,
+            error: isQuota
+              ? 'Supabase storage quota exceeded (HTTP 402). Upgrade or remove spend caps in Supabase to upload media.'
+              : uploadError.message || 'Upload failed',
+          },
+          { status: isQuota ? 402 : 500 }
+        )
       }
 
       const { data } = supabase.storage.from('media').getPublicUrl(filePath)

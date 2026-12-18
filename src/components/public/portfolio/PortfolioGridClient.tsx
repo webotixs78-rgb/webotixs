@@ -100,7 +100,7 @@ export default function PortfolioGridClient({ initialData }: { initialData: any[
 
                   {/* Statistics Notification Chips (Borderless Glass) */}
                   <div className="space-y-2 pt-1">
-                    {(project.results || []).slice(0, 2).map((res: string, j: number) => (
+                    {(Array.isArray(project.results) ? project.results : []).slice(0, 2).map((res: string, j: number) => (
                       <div key={j} className="portfolio-result-chip">
                         <TrendingUp size={14} className="text-cyan-400 shrink-0" />
                         <span className="truncate">{res}</span>
@@ -114,7 +114,7 @@ export default function PortfolioGridClient({ initialData }: { initialData: any[
               <div className="px-7 pb-7 pt-2">
                 {/* Tech Chips */}
                 <div className="flex flex-wrap gap-2 mb-6">
-                  {(project.technologies || []).slice(0, 4).map((tech: string, idx: number) => (
+                  {(Array.isArray(project.technologies) ? project.technologies : []).slice(0, 4).map((tech: string, idx: number) => (
                     <span key={idx} className="portfolio-tech-tag">
                       {tech}
                     </span>

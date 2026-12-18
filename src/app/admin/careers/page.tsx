@@ -21,9 +21,10 @@ import {
   Eye,
   Loader2,
   Save,
+  AlertTriangle,
 } from 'lucide-react'
 import { cn, formatDateShort } from '@/lib/utils'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 
 interface JobPosition {
   id: string
@@ -154,13 +155,14 @@ export default function AdminCareersPage() {
   const [reqInput, setReqInput] = useState('')
   const [viewingApp, setViewingApp] = useState<JobApplication | null>(null)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
-    getCMSData<JobPosition[]>('careers').then((data) => {
+    getCMSData<JobPosition[]>('careers', { fresh: true }).then((data) => {
       if (Array.isArray(data) && data.length > 0) {
         setPositions(data)
       }
-    })
+    }).catch(() => {})
   }, [])
 
   const filteredApps = applications.filter(
@@ -179,23 +181,35 @@ export default function AdminCareersPage() {
 
   const handleDeleteJob = async (id: string) => {
     if (!window.confirm('Delete this position?')) return
-    setPositions((prev) => prev.filter((p) => p.id !== id))
-    await deleteCMSItem('careers', id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('careers', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete position from cloud storage.')
+      return
+    }
+    setPositions(Array.isArray(saved) ? saved : positions.filter((p) => p.id !== id))
   }
 
   const toggleJobStatus = async (id: string) => {
     const target = positions.find((p) => p.id === id)
     if (!target) return
+    setErrorMsg(null)
     const updatedJob = { ...target, status: target.status === 'published' ? 'closed' : 'published' } as JobPosition
-    setPositions((prev) => prev.map((p) => (p.id === id ? updatedJob : p)))
-    await saveCMSItem('careers', updatedJob)
+    const saved = await saveCMSItem('careers', updatedJob)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to update job status in cloud storage.')
+      return
+    }
+    setPositions(Array.isArray(saved) ? saved : positions.map((p) => (p.id === id ? updatedJob : p)))
   }
 
   const openNewJob = () => {
+    setErrorMsg(null)
     setEditingJob({ ...emptyJob })
     setIsNewJob(true)
   }
   const openEditJob = (p: JobPosition) => {
+    setErrorMsg(null)
     setEditingJob({ ...p })
     setIsNewJob(false)
   }
@@ -203,6 +217,7 @@ export default function AdminCareersPage() {
   const handleSaveJob = async () => {
     if (!editingJob?.title || !editingJob?.description) return
     setSaving(true)
+    setErrorMsg(null)
     const now = new Date().toISOString()
     if (isNewJob) {
       const newJob: JobPosition = {
@@ -211,12 +226,22 @@ export default function AdminCareersPage() {
         requirements: editingJob.requirements || [],
         created_at: now,
       }
-      setPositions((prev) => [...prev, newJob])
-      await saveCMSItem('careers', newJob)
+      const saved = await saveCMSItem('careers', newJob)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to save position to cloud storage.')
+        setSaving(false)
+        return
+      }
+      setPositions(Array.isArray(saved) ? saved : [...positions, newJob])
     } else {
       const updatedJob = { ...editingJob } as JobPosition
-      setPositions((prev) => prev.map((p) => (p.id === editingJob.id ? updatedJob : p)))
-      await saveCMSItem('careers', updatedJob)
+      const saved = await saveCMSItem('careers', updatedJob)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to update position in cloud storage.')
+        setSaving(false)
+        return
+      }
+      setPositions(Array.isArray(saved) ? saved : positions.map((p) => (p.id === editingJob.id ? updatedJob : p)))
     }
     setSaving(false)
     setEditingJob(null)
@@ -299,6 +324,13 @@ export default function AdminCareersPage() {
           className="w-full pl-11 pr-4 py-2.5 bg-[#0D1224] border border-[#273449] rounded-xl text-white text-sm placeholder:text-[#94A3B8]/30 focus:outline-none focus:border-blue-500/50"
         />
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2"><AlertTriangle size={15} className="text-red-400 shrink-0" /><span>{errorMsg}</span></div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
 
       {/* TAB 1: APPLICATIONS */}
       {activeTab === 'applications' && (
@@ -526,6 +558,12 @@ export default function AdminCareersPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-red-400 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#94A3B8]">Job Title *</label>

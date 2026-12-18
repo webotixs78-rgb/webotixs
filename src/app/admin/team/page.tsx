@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Search, X, Save, Loader2, Linkedin, Github, Mail, Key, Shield, Copy, Check } from 'lucide-react'
+import { Plus, Pencil, Trash2, Search, X, Save, Loader2, Linkedin, Github, Mail, Key, Shield, Copy, Check, AlertTriangle } from 'lucide-react'
 import ImagePicker from '@/components/admin/ImagePicker'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 import type { TeamMember } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -25,12 +25,13 @@ export default function AdminTeamPage() {
   const [editing, setEditing] = useState<Partial<TeamMember> | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
   useEffect(() => {
     async function loadTeam() {
       try {
-        const data = await getCMSData<TeamMember[]>('team')
+        const data = await getCMSData<TeamMember[]>('team', { fresh: true })
         if (Array.isArray(data) && data.length > 0) {
           setMembers(data)
           localStorage.setItem('webotixs_team_members', JSON.stringify(data))
@@ -98,6 +99,7 @@ export default function AdminTeamPage() {
       return
     }
     setSaving(true)
+    setErrorMsg(null)
     const now = new Date().toISOString()
     let updatedMembers: TeamMember[] = []
 
@@ -108,16 +110,25 @@ export default function AdminTeamPage() {
         photo: editing.photo || null,
         created_at: now,
       }
-      updatedMembers = [...members, newMem]
-      setMembers(updatedMembers)
-      await saveCMSItem('team', newMem)
+      const saved = await saveCMSItem('team', newMem)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to save team member to cloud storage.')
+        setSaving(false)
+        return
+      }
+      updatedMembers = Array.isArray(saved) ? saved : [...members, newMem]
     } else {
       const updated = { ...editing } as TeamMember
-      updatedMembers = members.map((m) => (m.id === editing.id ? updated : m))
-      setMembers(updatedMembers)
-      await saveCMSItem('team', updated)
+      const saved = await saveCMSItem('team', updated)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to update team member in cloud storage.')
+        setSaving(false)
+        return
+      }
+      updatedMembers = Array.isArray(saved) ? saved : members.map((m) => (m.id === editing.id ? updated : m))
     }
 
+    setMembers(updatedMembers)
     localStorage.setItem('webotixs_team_members', JSON.stringify(updatedMembers))
     setSaving(false)
     close()
@@ -126,20 +137,30 @@ export default function AdminTeamPage() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete team member & revoke portal login access?')) return
-    const updated = members.filter((m) => m.id !== id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('team', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete team member from cloud storage.')
+      return
+    }
+    const updated = Array.isArray(saved) ? saved : members.filter((m) => m.id !== id)
     setMembers(updated)
     localStorage.setItem('webotixs_team_members', JSON.stringify(updated))
-    await deleteCMSItem('team', id)
   }
 
   const toggleStatus = async (id: string) => {
     const target = members.find((m) => m.id === id)
     if (!target) return
+    setErrorMsg(null)
     const updated = { ...target, status: target.status === 'active' ? 'inactive' : 'active' } as TeamMember
-    const updatedMembers = members.map((m) => (m.id === id ? updated : m))
+    const saved = await saveCMSItem('team', updated)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to update team member status in cloud storage.')
+      return
+    }
+    const updatedMembers = Array.isArray(saved) ? saved : members.map((m) => (m.id === id ? updated : m))
     setMembers(updatedMembers)
     localStorage.setItem('webotixs_team_members', JSON.stringify(updatedMembers))
-    await saveCMSItem('team', updated)
   }
 
   const handleCopyCredentials = (m: TeamMember) => {
@@ -176,6 +197,13 @@ export default function AdminTeamPage() {
           className="w-full pl-11 pr-4 py-2.5 bg-[#0D1224] border border-[#273449] rounded-xl text-white text-sm placeholder:text-[#94A3B8]/30 focus:outline-none focus:border-purple-500/50"
         />
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2"><AlertTriangle size={15} className="text-red-400 shrink-0" /><span>{errorMsg}</span></div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
 
       {/* Team Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -305,6 +333,12 @@ export default function AdminTeamPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-red-400 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#94A3B8]">Full Name *</label>

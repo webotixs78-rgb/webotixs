@@ -1,9 +1,17 @@
 import { MetadataRoute } from 'next'
-import { mockServices, mockPortfolio, mockBlogPosts } from '@/lib/data/mock'
+import { getCMSData } from '@/lib/data/cms'
 import { slugify } from '@/lib/utils'
+
+export const revalidate = 3600
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = 'https://www.webotixs.com'
+
+  const [services, portfolio, blogs] = await Promise.all([
+    getCMSData<any[]>('services'),
+    getCMSData<any[]>('portfolio'),
+    getCMSData<any[]>('blogs'),
+  ])
 
   // Core static pages
   const staticRoutes = [
@@ -45,24 +53,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }))
 
   // Dynamic Service routes
-  const serviceRoutes = mockServices.map((service) => ({
-    url: `${baseUrl}/services/${service.slug}`,
+  const serviceRoutes = (Array.isArray(services) ? services : []).map((service) => ({
+    url: `${baseUrl}/services/${service.slug || slugify(service.title || '') || service.id}`,
     lastModified: service.updated_at || new Date().toISOString(),
     changeFrequency: 'weekly' as const,
     priority: 0.7,
   }))
 
   // Dynamic Portfolio routes
-  const portfolioRoutes = mockPortfolio.map((project: any) => ({
-    url: `${baseUrl}/portfolio/${project.slug || slugify(project.title) || project.id}`,
+  const portfolioRoutes = (Array.isArray(portfolio) ? portfolio : []).map((project: any) => ({
+    url: `${baseUrl}/portfolio/${project.slug || slugify(project.title || '') || project.id}`,
     lastModified: project.updated_at || new Date().toISOString(),
     changeFrequency: 'weekly' as const,
     priority: 0.7,
   }))
 
   // Dynamic Blog routes
-  const blogRoutes = mockBlogPosts.map((post) => ({
-    url: `${baseUrl}/blog/${post.slug}`,
+  const blogRoutes = (Array.isArray(blogs) ? blogs : []).map((post) => ({
+    url: `${baseUrl}/blog/${post.slug || slugify(post.title || '') || post.id}`,
     lastModified: post.updated_at || new Date().toISOString(),
     changeFrequency: 'weekly' as const,
     priority: 0.6,

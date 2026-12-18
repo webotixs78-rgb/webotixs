@@ -38,7 +38,6 @@ export default function PortfolioSection() {
       } catch {}
     }
 
-    handleStorage()
     window.addEventListener('storage', handleStorage)
     return () => {
       isMounted = false
@@ -145,7 +144,7 @@ export default function PortfolioSection() {
 
                     {/* Statistics Notification Chips (Borderless Glass) */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                      {(project.results || []).slice(0, 2).map((result: string, j: number) => (
+                      {(Array.isArray(project.results) ? project.results : []).slice(0, 2).map((result: string, j: number) => (
                         <div key={j} className="portfolio-result-chip">
                           <TrendingUp size={14} color="#22d3ee" style={{ flexShrink: 0 }} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{result}</span>
@@ -155,7 +154,7 @@ export default function PortfolioSection() {
 
                     {/* Technology Tags (Borderless Glass Chips) */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                      {(project.technologies || []).slice(0, 4).map((tech: string, idx: number) => (
+                      {(Array.isArray(project.technologies) ? project.technologies : []).slice(0, 4).map((tech: string, idx: number) => (
                         <span key={idx} className="portfolio-tech-tag">{tech}</span>
                       ))}
                     </div>

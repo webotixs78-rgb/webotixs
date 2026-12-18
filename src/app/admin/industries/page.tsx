@@ -1,10 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Search, X, Save, Loader2 } from 'lucide-react'
+import { Plus, Pencil, Trash2, Search, X, Save, Loader2, AlertTriangle } from 'lucide-react'
 import ImagePicker from '@/components/admin/ImagePicker'
 import { cn } from '@/lib/utils'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 
 interface Industry {
   id: string; title: string; slug: string; description: string; benefits: string[]
@@ -26,10 +26,11 @@ export default function AdminIndustriesPage() {
   const [editing, setEditing] = useState<Partial<Industry> | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [benefitInput, setBenefitInput] = useState('')
 
   useEffect(() => {
-    getCMSData<Industry[]>('industries').then((data) => {
+    getCMSData<Industry[]>('industries', { fresh: true }).then((data) => {
       if (Array.isArray(data) && data.length > 0) {
         setIndustries(data)
       }
@@ -38,23 +39,34 @@ export default function AdminIndustriesPage() {
 
   const filtered = industries.filter((i) => (i.title || '').toLowerCase().includes(search.toLowerCase()))
 
-  const openNew = () => { setEditing({ ...emptyIndustry }); setIsNew(true) }
-  const openEdit = (i: Industry) => { setEditing({ ...i }); setIsNew(false) }
+  const openNew = () => { setErrorMsg(null); setEditing({ ...emptyIndustry }); setIsNew(true) }
+  const openEdit = (i: Industry) => { setErrorMsg(null); setEditing({ ...i }); setIsNew(false) }
   const close = () => { setEditing(null); setIsNew(false); setBenefitInput('') }
 
   const handleSave = async () => {
     if (!editing?.title || !editing?.description) return
     setSaving(true)
+    setErrorMsg(null)
     const now = new Date().toISOString()
     const slug = editing.slug || editing.title.toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '')
     if (isNew) {
       const newInd = { ...(editing as Industry), id: crypto.randomUUID(), slug, created_at: now }
-      setIndustries((prev) => [...prev, newInd])
-      await saveCMSItem('industries', newInd)
+      const saved = await saveCMSItem('industries', newInd)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to save industry to cloud storage.')
+        setSaving(false)
+        return
+      }
+      setIndustries(Array.isArray(saved) ? saved : [...industries, newInd])
     } else {
       const updatedInd = { ...editing, slug } as Industry
-      setIndustries((prev) => prev.map((i) => i.id === editing.id ? updatedInd : i))
-      await saveCMSItem('industries', updatedInd)
+      const saved = await saveCMSItem('industries', updatedInd)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to update industry in cloud storage.')
+        setSaving(false)
+        return
+      }
+      setIndustries(Array.isArray(saved) ? saved : industries.map((i) => i.id === editing.id ? updatedInd : i))
     }
     setSaving(false)
     close()
@@ -62,16 +74,26 @@ export default function AdminIndustriesPage() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this industry?')) return
-    setIndustries((prev) => prev.filter((i) => i.id !== id))
-    await deleteCMSItem('industries', id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('industries', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete industry from cloud storage.')
+      return
+    }
+    setIndustries(Array.isArray(saved) ? saved : industries.filter((i) => i.id !== id))
   }
 
   const toggleStatus = async (id: string) => {
     const target = industries.find((i) => i.id === id)
     if (!target) return
+    setErrorMsg(null)
     const updatedInd = { ...target, status: target.status === 'published' ? 'draft' : 'published' } as Industry
-    setIndustries((prev) => prev.map((i) => i.id === id ? updatedInd : i))
-    await saveCMSItem('industries', updatedInd)
+    const saved = await saveCMSItem('industries', updatedInd)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to update industry status in cloud storage.')
+      return
+    }
+    setIndustries(Array.isArray(saved) ? saved : industries.map((i) => i.id === id ? updatedInd : i))
   }
 
   const addBenefit = () => {
@@ -101,6 +123,16 @@ export default function AdminIndustriesPage() {
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8]/50" />
         <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search industries..." className="w-full pl-11 pr-4 py-2.5 bg-[#0D1224] border border-[#273449] rounded-xl text-white text-sm placeholder:text-[#94A3B8]/30 focus:outline-none focus:border-blue-500/50" />
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={15} className="text-red-400 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
 
       <div className="bg-[#0D1224] border border-[#273449] rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
@@ -157,6 +189,12 @@ export default function AdminIndustriesPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-red-400 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[#94A3B8]">Title *</label>
                 <input type="text" value={editing.title || ''} onChange={(e) => setEditing({ ...editing, title: e.target.value })} className="w-full px-4 py-2.5 bg-[#050816] border border-[#273449] rounded-xl text-white text-sm focus:outline-none focus:border-blue-500/50" />

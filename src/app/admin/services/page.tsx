@@ -1,10 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Eye, EyeOff, GripVertical, Search, Globe, Smartphone, Palette, ShoppingCart, TrendingUp, Cloud, X, Save, Loader2 } from 'lucide-react'
+import { Plus, Pencil, Trash2, Eye, EyeOff, GripVertical, Search, Globe, Smartphone, Palette, ShoppingCart, TrendingUp, Cloud, X, Save, Loader2, AlertTriangle } from 'lucide-react'
 import ImagePicker from '@/components/admin/ImagePicker'
 import { mockServices } from '@/lib/data/mock'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 import type { Service } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -22,10 +22,11 @@ export default function AdminServicesPage() {
   const [editing, setEditing] = useState<Partial<Service> | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [featureInput, setFeatureInput] = useState('')
 
   useEffect(() => {
-    getCMSData<Service[]>('services').then((data) => {
+    getCMSData<Service[]>('services', { fresh: true }).then((data) => {
       if (Array.isArray(data) && data.length > 0) {
         setServices(data)
       }
@@ -36,13 +37,14 @@ export default function AdminServicesPage() {
     (s.title || '').toLowerCase().includes(search.toLowerCase())
   )
 
-  const openNew = () => { setEditing({ ...emptyService }); setIsNew(true) }
-  const openEdit = (s: Service) => { setEditing({ ...s }); setIsNew(false) }
+  const openNew = () => { setErrorMsg(null); setEditing({ ...emptyService }); setIsNew(true) }
+  const openEdit = (s: Service) => { setErrorMsg(null); setEditing({ ...s }); setIsNew(false) }
   const close = () => { setEditing(null); setIsNew(false); setFeatureInput('') }
 
   const handleSave = async () => {
     if (!editing?.title || !editing?.short_description || !editing?.long_description) return
     setSaving(true)
+    setErrorMsg(null)
 
     const slug = editing.slug || editing.title.toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '')
     const now = new Date().toISOString()
@@ -59,12 +61,22 @@ export default function AdminServicesPage() {
         created_at: now,
         updated_at: now,
       }
-      setServices((prev) => [newService, ...prev])
-      await saveCMSItem('services', newService)
+      const saved = await saveCMSItem('services', newService)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to save service to cloud storage.')
+        setSaving(false)
+        return
+      }
+      setServices(Array.isArray(saved) ? saved : [newService, ...services])
     } else {
       const updated = { ...editing, slug, updated_at: now } as Service
-      setServices((prev) => prev.map((s) => s.id === editing.id ? updated : s))
-      await saveCMSItem('services', updated)
+      const saved = await saveCMSItem('services', updated)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to update service in cloud storage.')
+        setSaving(false)
+        return
+      }
+      setServices(Array.isArray(saved) ? saved : services.map((s) => s.id === editing.id ? updated : s))
     }
     setSaving(false)
     close()
@@ -72,16 +84,26 @@ export default function AdminServicesPage() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this service?')) return
-    setServices((prev) => prev.filter((s) => s.id !== id))
-    await deleteCMSItem('services', id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('services', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete service from cloud storage.')
+      return
+    }
+    setServices(Array.isArray(saved) ? saved : services.filter((s) => s.id !== id))
   }
 
   const toggleStatus = async (id: string) => {
     const target = services.find((s) => s.id === id)
     if (!target) return
+    setErrorMsg(null)
     const updated = { ...target, status: target.status === 'published' ? 'draft' : 'published' } as Service
-    setServices((prev) => prev.map((s) => s.id === id ? updated : s))
-    await saveCMSItem('services', updated)
+    const saved = await saveCMSItem('services', updated)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to update service status in cloud storage.')
+      return
+    }
+    setServices(Array.isArray(saved) ? saved : services.map((s) => s.id === id ? updated : s))
   }
 
   const addFeature = () => {
@@ -114,6 +136,16 @@ export default function AdminServicesPage() {
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8]/50" />
         <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search services..." className="w-full pl-11 pr-4 py-2.5 bg-[#0D1224] border border-[#273449] rounded-xl text-white text-sm placeholder:text-[#94A3B8]/30 focus:outline-none focus:border-blue-500/50" />
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={15} className="text-red-400 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-[#0D1224] border border-[#273449] rounded-2xl overflow-hidden">
@@ -195,6 +227,12 @@ export default function AdminServicesPage() {
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-red-400 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#94A3B8]">Title *</label>

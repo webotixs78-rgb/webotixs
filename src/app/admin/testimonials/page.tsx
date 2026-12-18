@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, Edit, Trash2, Star, Quote, CheckCircle2, RefreshCw, MessageSquareQuote } from 'lucide-react'
+import { Plus, Edit, Trash2, Star, Quote, CheckCircle2, RefreshCw, MessageSquareQuote, AlertTriangle, X } from 'lucide-react'
 import { mockTestimonials } from '@/lib/data/mock'
-import { getCMSData, saveCMSList } from '@/lib/data/cms'
+import { getCMSData, saveCMSList, getLastCMSError } from '@/lib/data/cms'
 import type { Testimonial } from '@/lib/types'
 import ImagePicker from '@/components/admin/ImagePicker'
 
@@ -12,6 +12,7 @@ export default function AdminTestimonialsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<Testimonial | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Form states
   const [name, setName] = useState('')
@@ -22,19 +23,26 @@ export default function AdminTestimonialsPage() {
   const [avatar, setAvatar] = useState<string | null>(null)
 
   useEffect(() => {
-    getCMSData<Testimonial[]>('testimonials').then((parsed) => {
+    getCMSData<Testimonial[]>('testimonials', { fresh: true }).then((parsed) => {
       if (Array.isArray(parsed) && parsed.length > 0) {
         setItems(parsed)
       }
-    })
+    }).catch(() => {})
   }, [])
 
-  const saveToStorage = async (newItems: Testimonial[]) => {
-    setItems(newItems)
-    await saveCMSList('testimonials', newItems)
+  const saveToStorage = async (newItems: Testimonial[]): Promise<boolean> => {
+    setErrorMsg(null)
+    const saved = await saveCMSList('testimonials', newItems)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to save testimonials to cloud storage.')
+      return false
+    }
+    setItems(Array.isArray(saved) ? saved : newItems)
+    return true
   }
 
   const handleOpenAdd = () => {
+    setErrorMsg(null)
     setEditingItem(null)
     setName('')
     setPosition('')
@@ -46,6 +54,7 @@ export default function AdminTestimonialsPage() {
   }
 
   const handleOpenEdit = (item: Testimonial) => {
+    setErrorMsg(null)
     setEditingItem(item)
     setName(item.name)
     setPosition(item.position)
@@ -56,15 +65,16 @@ export default function AdminTestimonialsPage() {
     setIsModalOpen(true)
   }
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this client testimonial from the live marquee sliders?')) return
     const filtered = items.filter((i) => i.id !== id)
-    saveToStorage(filtered)
+    const ok = await saveToStorage(filtered)
+    if (!ok) return
     setSuccessMsg('Testimonial removed successfully!')
     setTimeout(() => setSuccessMsg(null), 3000)
   }
 
-  const handleSaveModal = (e: React.FormEvent) => {
+  const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim() || !content.trim()) return
 
@@ -74,7 +84,8 @@ export default function AdminTestimonialsPage() {
           ? { ...i, name, position, company, content, rating, avatar, updated_at: new Date().toISOString() }
           : i
       )
-      saveToStorage(updated)
+      const ok = await saveToStorage(updated)
+      if (!ok) return
       setSuccessMsg('Testimonial updated and synced with homepage slider!')
     } else {
       const newItem: Testimonial = {
@@ -89,7 +100,8 @@ export default function AdminTestimonialsPage() {
         order: items.length + 1,
         created_at: new Date().toISOString(),
       }
-      saveToStorage([newItem, ...items])
+      const ok = await saveToStorage([newItem, ...items])
+      if (!ok) return
       setSuccessMsg('New testimonial created and added to homepage marquee!')
     }
 
@@ -97,14 +109,18 @@ export default function AdminTestimonialsPage() {
     setTimeout(() => setSuccessMsg(null), 3500)
   }
 
-  const handleResetDefaults = () => {
+  const handleResetDefaults = async () => {
     if (!window.confirm('Reset Testimonials CMS state to original production defaults?')) return
+    setErrorMsg(null)
+    const saved = await saveCMSList('testimonials', mockTestimonials)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to reset testimonials in cloud storage.')
+      return
+    }
     localStorage.removeItem('webotixs_cms_testimonials')
-    saveCMSList('testimonials', mockTestimonials).then(() => {
-      setItems(mockTestimonials)
-      setSuccessMsg('Reset to default testimonials!')
-      setTimeout(() => setSuccessMsg(null), 3000)
-    })
+    setItems(mockTestimonials)
+    setSuccessMsg('Reset to default testimonials!')
+    setTimeout(() => setSuccessMsg(null), 3000)
   }
 
   return (
@@ -135,6 +151,13 @@ export default function AdminTestimonialsPage() {
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 text-red-300 text-xs font-semibold rounded-2xl flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2"><AlertTriangle size={16} className="text-red-400 shrink-0" /> {errorMsg}</div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
 
       {successMsg && (
         <div className="px-4 py-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold rounded-2xl flex items-center gap-2">
@@ -208,6 +231,12 @@ export default function AdminTestimonialsPage() {
             </div>
 
             <form onSubmit={handleSaveModal} className="space-y-4">
+              {errorMsg && (
+                <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-red-400 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#94A3B8]">Client Name *</label>

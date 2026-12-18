@@ -12,13 +12,16 @@ import {
   Sliders,
   Eye,
   RefreshCw,
+  AlertTriangle,
+  X,
 } from 'lucide-react'
-import { getCMSData, saveCMSList } from '@/lib/data/cms'
+import { getCMSData, saveCMSList, getLastCMSError } from '@/lib/data/cms'
 import { cn } from '@/lib/utils'
 
 export default function AdminHomepageCMSPage() {
   const [saving, setSaving] = useState(false)
   const [successMsg, setSuccessMsg] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'hero' | 'stats' | 'cta'>('hero')
 
   // Editable Homepage State
@@ -59,17 +62,23 @@ export default function AdminHomepageCMSPage() {
   })
 
   useEffect(() => {
-    getCMSData('homepage').then((parsed) => {
+    getCMSData('homepage', { fresh: true }).then((parsed) => {
       if (parsed?.hero) setHero(parsed.hero)
       if (parsed?.stats && Array.isArray(parsed.stats)) setStats(parsed.stats)
       if (parsed?.ctaSection) setCtaSection(parsed.ctaSection)
-    })
+    }).catch(() => {})
   }, [])
 
   const handleSave = async () => {
     setSaving(true)
-    await saveCMSList('homepage', { hero, stats, ctaSection })
+    setErrorMsg(null)
+    setSuccessMsg(false)
+    const saved = await saveCMSList('homepage', { hero, stats, ctaSection })
     setSaving(false)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to save homepage content to cloud storage.')
+      return
+    }
     setSuccessMsg(true)
     setTimeout(() => setSuccessMsg(false), 4000)
   }
@@ -119,6 +128,13 @@ export default function AdminHomepageCMSPage() {
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 text-red-300 text-xs font-semibold rounded-2xl flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2"><AlertTriangle size={16} className="text-red-400 shrink-0" /> {errorMsg}</div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
 
       {successMsg && (
         <div className="px-4 py-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold rounded-2xl flex items-center gap-2">

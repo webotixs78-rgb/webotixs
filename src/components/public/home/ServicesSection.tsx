@@ -44,7 +44,6 @@ export default function ServicesSection() {
       } catch {}
     }
 
-    handleStorage()
     window.addEventListener('storage', handleStorage)
     return () => {
       mounted = false

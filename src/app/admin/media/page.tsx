@@ -18,10 +18,11 @@ import {
   Filter,
   Grid,
   List as ListIcon,
+  AlertTriangle,
 } from 'lucide-react'
 import { cn, formatFileSize, formatDateShort } from '@/lib/utils'
 import { createClient } from '@/lib/supabase/client'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 
 interface MediaItem {
   id: string
@@ -93,15 +94,16 @@ export default function AdminMediaPage() {
   const [newFolderName, setNewFolderName] = useState('')
   const [showFolderModal, setShowFolderModal] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const supabase = createClient()
 
   useEffect(() => {
-    getCMSData<MediaItem[]>('media').then((data) => {
+    getCMSData<MediaItem[]>('media', { fresh: true }).then((data) => {
       if (data && data.length > 0) {
         setItems(data)
       }
-    })
+    }).catch(() => {})
   }, [])
 
   const filteredItems = items.filter((item) => {
@@ -118,8 +120,13 @@ export default function AdminMediaPage() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this file?')) return
-    setItems((prev) => prev.filter((i) => i.id !== id))
-    await deleteCMSItem('media', id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('media', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete media item from cloud storage.')
+      return
+    }
+    setItems(Array.isArray(saved) ? saved : items.filter((i) => i.id !== id))
   }
 
   const handleCreateFolder = () => {
@@ -135,12 +142,13 @@ export default function AdminMediaPage() {
     if (!files || files.length === 0) return
 
     setIsUploading(true)
+    setErrorMsg(null)
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i]
       const folderTarget = activeFolder === 'All Media' ? 'uploads' : activeFolder
 
-      let publicUrl = URL.createObjectURL(file)
+      let publicUrl: string | null = null
       try {
         const formData = new FormData()
         formData.append('file', file)
@@ -150,13 +158,20 @@ export default function AdminMediaPage() {
           method: 'POST',
           body: formData,
         })
-        const uploadJson = await uploadRes.json()
-        if (uploadJson.success && uploadJson.url) {
+        const uploadJson = await uploadRes.json().catch(() => ({}))
+        if (uploadRes.ok && uploadJson.success && uploadJson.url) {
           publicUrl = uploadJson.url
+        } else {
+          setErrorMsg(uploadJson.error || `Failed to upload ${file.name} (HTTP ${uploadRes.status}).`)
+          continue
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error('[Upload API Error]:', err)
+        setErrorMsg(err?.message || `Network error uploading ${file.name}.`)
+        continue
       }
+
+      if (!publicUrl) continue
 
       let type: 'image' | 'video' | 'document' = 'document'
       if (file.type.startsWith('image/')) type = 'image'
@@ -172,8 +187,12 @@ export default function AdminMediaPage() {
         created_at: new Date().toISOString(),
       }
 
-      setItems((prev) => [newItem, ...prev])
-      await saveCMSItem('media', newItem)
+      const saved = await saveCMSItem('media', newItem)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || `Uploaded ${file.name}, but failed to update media index in cloud storage.`)
+        continue
+      }
+      setItems(Array.isArray(saved) ? saved : [newItem, ...items])
     }
 
     setIsUploading(false)
@@ -225,6 +244,18 @@ export default function AdminMediaPage() {
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-2xl text-red-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={15} className="text-red-400 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-red-300/70 hover:text-white">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Main Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
