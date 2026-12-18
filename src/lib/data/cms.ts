@@ -46,6 +46,24 @@ const fallbackMap: Record<string, any> = {
   homepage: defaultHomepage,
 }
 
+const SERVER_CACHE_TTL_MS = 60_000
+
+let lastCMSError: string | null = null
+
+export function getLastCMSError(): string | null {
+  return lastCMSError
+}
+
+export function invalidateServerCMSCache(section?: string) {
+  const globalStore: any = globalThis as any
+  if (!globalStore.__webotixs_cms_meta) return
+  if (section) {
+    delete globalStore.__webotixs_cms_meta[section]
+  } else {
+    globalStore.__webotixs_cms_meta = {}
+  }
+}
+
 function safeSetLocalStorage(key: string, data: any) {
   try {
     localStorage.setItem(key, JSON.stringify(data))
@@ -61,13 +79,23 @@ function safeSetLocalStorage(key: string, data: any) {
   }
 }
 
-export async function getCMSData<T = any>(section: string): Promise<T> {
+export async function getCMSData<T = any>(
+  section: string,
+  options?: { fresh?: boolean }
+): Promise<T> {
   if (typeof window !== 'undefined') {
     try {
-      const res = await fetch(`/api/cms/${section}`, { cache: 'no-store' })
+      const qs = options?.fresh ? '?fresh=1' : ''
+      const res = await fetch(`/api/cms/${section}${qs}`, { cache: 'no-store' })
       if (res.ok) {
         const json = await res.json()
-        if (json.success && json.data && (Array.isArray(json.data) ? json.data.length > 0 : Object.keys(json.data).length > 0)) {
+        const isLive = json.source && json.source !== 'fallback'
+        if (
+          json.success &&
+          isLive &&
+          json.data &&
+          (Array.isArray(json.data) ? json.data.length > 0 : Object.keys(json.data).length > 0)
+        ) {
           safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
           return json.data as T
         }
@@ -84,9 +112,16 @@ export async function getCMSData<T = any>(section: string): Promise<T> {
       }
     } catch {}
   } else {
-    // Server-side environment: query Supabase Cloud Storage bucket directly for universal cross-domain sync
+    // Server-side environment: query Supabase Cloud Storage bucket with short TTL cache to prevent egress exhaustion
+    const globalStore: any = globalThis as any
+    if (!globalStore.__webotixs_cms_meta) globalStore.__webotixs_cms_meta = {}
+    const cached = globalStore.__webotixs_cms_meta[section]
+
+    if (!options?.fresh && cached && Date.now() - cached.fetchedAt < SERVER_CACHE_TTL_MS) {
+      return cached.data as T
+    }
+
     try {
-      const globalStore: any = globalThis as any
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
       const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
@@ -96,37 +131,40 @@ export async function getCMSData<T = any>(section: string): Promise<T> {
           auth: { autoRefreshToken: false, persistSession: false },
         })
 
-        const { data: fileData } = await supabase.storage.from('webotixs_cms_data').download(`${section}.json`)
-        if (fileData) {
+        const { data: fileData, error } = await supabase.storage
+          .from('webotixs_cms_data')
+          .download(`${section}.json`)
+
+        if (fileData && !error) {
           const text = await fileData.text()
           const json = JSON.parse(text)
           if (json && (Array.isArray(json) ? json.length > 0 : Object.keys(json).length > 0)) {
+            globalStore.__webotixs_cms_meta[section] = { data: json, fetchedAt: Date.now() }
             if (!globalStore.__webotixs_cms_store) globalStore.__webotixs_cms_store = {}
             globalStore.__webotixs_cms_store[section] = json
             return json as T
           }
+        } else if (error) {
+          console.error(`[CMS Server Read Error] (${section}):`, error.message || error)
+          // Serve stale live cache if available rather than dropping to factory defaults
+          if (cached?.data) {
+            return cached.data as T
+          }
         }
       }
-    } catch {}
+    } catch (err) {
+      console.error(`[CMS Server Exception] (${section}):`, err)
+      if (cached?.data) {
+        return cached.data as T
+      }
+    }
   }
 
   return (fallbackMap[section] || []) as T
 }
 
 export async function saveCMSItem(section: string, item: any): Promise<any> {
-  if (typeof window !== 'undefined') {
-    try {
-      const local = localStorage.getItem(`webotixs_cms_${section}`)
-      let current = local ? JSON.parse(local) : [...(fallbackMap[section] || [])]
-      if (Array.isArray(current)) {
-        const idx = current.findIndex((i: any) => i.id === item.id)
-        if (idx >= 0) current[idx] = item
-        else current.push(item)
-        safeSetLocalStorage(`webotixs_cms_${section}`, current)
-        window.dispatchEvent(new Event('storage'))
-      }
-    } catch {}
-  }
+  lastCMSError = null
 
   try {
     const res = await fetch(`/api/cms/${section}`, {
@@ -134,22 +172,24 @@ export async function saveCMSItem(section: string, item: any): Promise<any> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ item }),
     })
-    const json = await res.json()
-    if (json.success && typeof window !== 'undefined') {
-      safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
-      window.dispatchEvent(new Event('storage'))
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && json.success) {
+      if (typeof window !== 'undefined') {
+        safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
+        window.dispatchEvent(new Event('storage'))
+      }
       return json.data
     }
-  } catch {}
+    lastCMSError = json?.error || `Failed to save ${section} (HTTP ${res.status})`
+  } catch (err: any) {
+    lastCMSError = err?.message || `Network error saving ${section}`
+  }
 
   return null
 }
 
 export async function saveCMSList(section: string, data: any): Promise<any> {
-  if (typeof window !== 'undefined') {
-    safeSetLocalStorage(`webotixs_cms_${section}`, data)
-    window.dispatchEvent(new Event('storage'))
-  }
+  lastCMSError = null
 
   try {
     const res = await fetch(`/api/cms/${section}`, {
@@ -157,38 +197,39 @@ export async function saveCMSList(section: string, data: any): Promise<any> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data }),
     })
-    const json = await res.json()
-    if (json.success && typeof window !== 'undefined') {
-      safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
-      window.dispatchEvent(new Event('storage'))
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && json.success) {
+      if (typeof window !== 'undefined') {
+        safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
+        window.dispatchEvent(new Event('storage'))
+      }
       return json.data
     }
-  } catch {}
+    lastCMSError = json?.error || `Failed to save ${section} (HTTP ${res.status})`
+  } catch (err: any) {
+    lastCMSError = err?.message || `Network error saving ${section}`
+  }
 
-  return data
+  return null
 }
 
 export async function deleteCMSItem(section: string, id: string): Promise<any> {
-  if (typeof window !== 'undefined') {
-    try {
-      const local = localStorage.getItem(`webotixs_cms_${section}`)
-      if (local && Array.isArray(JSON.parse(local))) {
-        const filtered = JSON.parse(local).filter((i: any) => i.id !== id)
-        safeSetLocalStorage(`webotixs_cms_${section}`, filtered)
-        window.dispatchEvent(new Event('storage'))
-      }
-    } catch {}
-  }
+  lastCMSError = null
 
   try {
-    const res = await fetch(`/api/cms/${section}?id=${id}`, { method: 'DELETE' })
-    const json = await res.json()
-    if (json.success && typeof window !== 'undefined') {
-      safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
-      window.dispatchEvent(new Event('storage'))
+    const res = await fetch(`/api/cms/${section}?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && json.success) {
+      if (typeof window !== 'undefined') {
+        safeSetLocalStorage(`webotixs_cms_${section}`, json.data)
+        window.dispatchEvent(new Event('storage'))
+      }
       return json.data
     }
-  } catch {}
+    lastCMSError = json?.error || `Failed to delete from ${section} (HTTP ${res.status})`
+  } catch (err: any) {
+    lastCMSError = err?.message || `Network error deleting from ${section}`
+  }
 
   return null
 }

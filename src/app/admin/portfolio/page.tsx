@@ -1,10 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Search, X, Save, Loader2, ExternalLink } from 'lucide-react'
+import { Plus, Pencil, Trash2, Search, X, Save, Loader2, ExternalLink, AlertTriangle } from 'lucide-react'
 import ImagePicker from '@/components/admin/ImagePicker'
 import { mockPortfolio } from '@/lib/data/mock'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 import type { PortfolioProject } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -19,11 +19,12 @@ export default function AdminPortfolioPage() {
   const [editing, setEditing] = useState<Partial<PortfolioProject> | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [techInput, setTechInput] = useState('')
   const [resultInput, setResultInput] = useState('')
 
   useEffect(() => {
-    getCMSData<PortfolioProject[]>('portfolio').then((data) => {
+    getCMSData<PortfolioProject[]>('portfolio', { fresh: true }).then((data) => {
       if (Array.isArray(data) && data.length > 0) {
         setProjects(data)
       }
@@ -32,22 +33,33 @@ export default function AdminPortfolioPage() {
 
   const filtered = projects.filter((p) => (p.title || '').toLowerCase().includes(search.toLowerCase()) || (p.client || '').toLowerCase().includes(search.toLowerCase()))
 
-  const openNew = () => { setEditing({ ...emptyProject }); setIsNew(true) }
-  const openEdit = (p: PortfolioProject) => { setEditing({ ...p }); setIsNew(false) }
+  const openNew = () => { setErrorMsg(null); setEditing({ ...emptyProject }); setIsNew(true) }
+  const openEdit = (p: PortfolioProject) => { setErrorMsg(null); setEditing({ ...p }); setIsNew(false) }
   const close = () => { setEditing(null); setIsNew(false); setTechInput(''); setResultInput('') }
 
   const handleSave = async () => {
     if (!editing?.title || !editing?.client || !editing?.description) return
     setSaving(true)
+    setErrorMsg(null)
     const now = new Date().toISOString()
     if (isNew) {
       const newProj = { ...(editing as PortfolioProject), id: crypto.randomUUID(), thumbnail: editing.thumbnail || null, gallery: [], seo: {}, created_at: now, updated_at: now }
-      setProjects((prev) => [newProj, ...prev])
-      await saveCMSItem('portfolio', newProj)
+      const saved = await saveCMSItem('portfolio', newProj)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to save project to cloud storage.')
+        setSaving(false)
+        return
+      }
+      setProjects(Array.isArray(saved) ? saved : [newProj, ...projects])
     } else {
       const updated = { ...editing, updated_at: now } as PortfolioProject
-      setProjects((prev) => prev.map((p) => p.id === editing.id ? updated : p))
-      await saveCMSItem('portfolio', updated)
+      const saved = await saveCMSItem('portfolio', updated)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to save project to cloud storage.')
+        setSaving(false)
+        return
+      }
+      setProjects(Array.isArray(saved) ? saved : projects.map((p) => p.id === editing.id ? updated : p))
     }
     setSaving(false)
     close()
@@ -55,16 +67,26 @@ export default function AdminPortfolioPage() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this project?')) return
-    setProjects((prev) => prev.filter((p) => p.id !== id))
-    await deleteCMSItem('portfolio', id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('portfolio', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete project from cloud storage.')
+      return
+    }
+    setProjects(Array.isArray(saved) ? saved : projects.filter((p) => p.id !== id))
   }
 
   const toggleStatus = async (id: string) => {
     const target = projects.find((p) => p.id === id)
     if (!target) return
+    setErrorMsg(null)
     const updated = { ...target, status: target.status === 'published' ? 'draft' : 'published' } as PortfolioProject
-    setProjects((prev) => prev.map((p) => p.id === id ? updated : p))
-    await saveCMSItem('portfolio', updated)
+    const saved = await saveCMSItem('portfolio', updated)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to update project status in cloud storage.')
+      return
+    }
+    setProjects(Array.isArray(saved) ? saved : projects.map((p) => p.id === id ? updated : p))
   }
 
   const addTag = (field: 'technologies' | 'results', input: string, setInput: (v: string) => void) => {
@@ -97,14 +119,25 @@ export default function AdminPortfolioPage() {
         <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search projects..." className="w-full pl-11 pr-4 py-2.5 bg-[#0D1224] border border-[#273449] rounded-xl text-white text-sm placeholder:text-[#94A3B8]/30 focus:outline-none focus:border-blue-500/50" />
       </div>
 
+      {errorMsg && (
+        <div className="px-4 py-3 rounded-2xl border bg-red-500/10 border-red-500/30 text-red-400 text-xs font-semibold flex items-center gap-2">
+          <AlertTriangle size={16} className="flex-shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {/* Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map((project) => (
           <div key={project.id} className="bg-[#0D1224] border border-[#273449] rounded-2xl overflow-hidden hover:border-[#273449]/80 transition-colors">
-            <div className="h-36 bg-gradient-to-br from-[#0D1224] to-[#050816] flex items-center justify-center border-b border-[#273449]/50">
-              <div className="w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-500/20 flex items-center justify-center">
-                <span className="text-xl font-bold text-blue-400">{project.title[0]}</span>
-              </div>
+            <div className="h-36 bg-gradient-to-br from-[#0D1224] to-[#050816] flex items-center justify-center border-b border-[#273449]/50 overflow-hidden relative">
+              {project.thumbnail ? (
+                <img src={project.thumbnail} alt={project.title} className="w-full h-full object-cover" />
+              ) : (
+                <div className="w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-500/20 flex items-center justify-center">
+                  <span className="text-xl font-bold text-blue-400">{project.title[0]}</span>
+                </div>
+              )}
             </div>
             <div className="p-5 space-y-3">
               <div className="flex items-start justify-between gap-2">
@@ -143,6 +176,12 @@ export default function AdminPortfolioPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div className="px-4 py-3 rounded-2xl border bg-red-500/10 border-red-500/30 text-red-400 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle size={16} className="flex-shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#94A3B8]">Project Title *</label>

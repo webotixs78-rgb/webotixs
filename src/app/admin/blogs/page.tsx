@@ -1,11 +1,11 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Search, X, Save, Loader2, Calendar, Clock } from 'lucide-react'
+import { Plus, Pencil, Trash2, Search, X, Save, Loader2, Calendar, Clock, AlertTriangle } from 'lucide-react'
 import { RichTextEditor } from '@/components/admin/RichTextEditor'
 import ImagePicker from '@/components/admin/ImagePicker'
 import { mockBlogPosts, mockBlogCategories } from '@/lib/data/mock'
-import { getCMSData, saveCMSItem, deleteCMSItem } from '@/lib/data/cms'
+import { getCMSData, saveCMSItem, deleteCMSItem, getLastCMSError } from '@/lib/data/cms'
 import type { BlogPost, BlogCategory } from '@/lib/types'
 import { cn, formatDate } from '@/lib/utils'
 
@@ -21,10 +21,11 @@ export default function AdminBlogsPage() {
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [tagInput, setTagInput] = useState('')
 
   useEffect(() => {
-    getCMSData<BlogPost[]>('blogs').then((data) => {
+    getCMSData<BlogPost[]>('blogs', { fresh: true }).then((data) => {
       if (Array.isArray(data) && data.length > 0) {
         setPosts(data)
       }
@@ -33,13 +34,14 @@ export default function AdminBlogsPage() {
 
   const filtered = posts.filter((p) => (p.title || '').toLowerCase().includes(search.toLowerCase()))
 
-  const openNew = () => { setEditing({ ...emptyPost }); setIsNew(true) }
-  const openEdit = (p: BlogPost) => { setEditing({ ...p }); setIsNew(false) }
+  const openNew = () => { setErrorMsg(null); setEditing({ ...emptyPost }); setIsNew(true) }
+  const openEdit = (p: BlogPost) => { setErrorMsg(null); setEditing({ ...p }); setIsNew(false) }
   const close = () => { setEditing(null); setIsNew(false); setTagInput('') }
 
   const handleSave = async () => {
     if (!editing?.title || !editing?.excerpt || !editing?.content) return
     setSaving(true)
+    setErrorMsg(null)
     const now = new Date().toISOString()
     const slug = editing.slug || editing.title.toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '')
     const wordCount = (editing.content || '').trim().split(/\s+/).length
@@ -59,12 +61,22 @@ export default function AdminBlogsPage() {
         updated_at: now,
         published_at: editing.status === 'published' ? now : null,
       }
-      setPosts((prev) => [newPost, ...prev])
-      await saveCMSItem('blogs', newPost)
+      const saved = await saveCMSItem('blogs', newPost)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to publish post to cloud storage.')
+        setSaving(false)
+        return
+      }
+      setPosts(Array.isArray(saved) ? saved : [newPost, ...posts])
     } else {
       const updated = { ...editing, slug, reading_time, updated_at: now } as BlogPost
-      setPosts((prev) => prev.map((p) => p.id === editing.id ? updated : p))
-      await saveCMSItem('blogs', updated)
+      const saved = await saveCMSItem('blogs', updated)
+      if (!saved) {
+        setErrorMsg(getLastCMSError() || 'Failed to update post in cloud storage.')
+        setSaving(false)
+        return
+      }
+      setPosts(Array.isArray(saved) ? saved : posts.map((p) => p.id === editing.id ? updated : p))
     }
     setSaving(false)
     close()
@@ -72,21 +84,31 @@ export default function AdminBlogsPage() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this blog post?')) return
-    setPosts((prev) => prev.filter((p) => p.id !== id))
-    await deleteCMSItem('blogs', id)
+    setErrorMsg(null)
+    const saved = await deleteCMSItem('blogs', id)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to delete post from cloud storage.')
+      return
+    }
+    setPosts(Array.isArray(saved) ? saved : posts.filter((p) => p.id !== id))
   }
 
   const toggleStatus = async (id: string) => {
     const now = new Date().toISOString()
     const target = posts.find((p) => p.id === id)
     if (!target) return
+    setErrorMsg(null)
     const updated = {
       ...target,
       status: target.status === 'published' ? 'draft' : 'published',
       published_at: target.status === 'draft' ? now : target.published_at,
     } as BlogPost
-    setPosts((prev) => prev.map((p) => p.id === id ? updated : p))
-    await saveCMSItem('blogs', updated)
+    const saved = await saveCMSItem('blogs', updated)
+    if (!saved) {
+      setErrorMsg(getLastCMSError() || 'Failed to update post status in cloud storage.')
+      return
+    }
+    setPosts(Array.isArray(saved) ? saved : posts.map((p) => p.id === id ? updated : p))
   }
 
   const addTag = () => {
@@ -117,6 +139,13 @@ export default function AdminBlogsPage() {
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8]/50" />
         <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search posts..." className="w-full pl-11 pr-4 py-2.5 bg-[#0D1224] border border-[#273449] rounded-xl text-white text-sm placeholder:text-[#94A3B8]/30 focus:outline-none focus:border-blue-500/50" />
       </div>
+
+      {errorMsg && (
+        <div className="px-4 py-3 rounded-2xl border bg-red-500/10 border-red-500/30 text-red-400 text-xs font-semibold flex items-center gap-2">
+          <AlertTriangle size={16} className="flex-shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {/* Posts Table */}
       <div className="bg-[#0D1224] border border-[#273449] rounded-2xl overflow-hidden">
@@ -184,6 +213,12 @@ export default function AdminBlogsPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {errorMsg && (
+                <div className="px-4 py-3 rounded-2xl border bg-red-500/10 border-red-500/30 text-red-400 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle size={16} className="flex-shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-[#94A3B8]">Title *</label>

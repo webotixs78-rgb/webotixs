@@ -66,20 +66,12 @@ const compressImage = (file: File): Promise<File> => {
   })
 }
 
-const fileToDataUrl = (file: File): Promise<string> => {
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = (e) => resolve((e.target?.result as string) || '')
-    reader.onerror = () => resolve('')
-    reader.readAsDataURL(file)
-  })
-}
-
 export default function ImagePicker({ value, onChange, label = 'Cover / Thumbnail Image' }: ImagePickerProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'upload' | 'library' | 'url'>('upload')
   const [customUrl, setCustomUrl] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
   const [mediaItems, setMediaItems] = useState<{ id: string; title: string; url: string }[]>(defaultMediaPresets)
   const supabase = createClient()
 
@@ -105,7 +97,9 @@ export default function ImagePicker({ value, onChange, label = 'Cover / Thumbnai
     if (!originalFile) return
 
     setUploading(true)
+    setUploadError(null)
     let finalUrl: string | null = null
+    let lastError: string | null = null
 
     try {
       const fileToUpload = await compressImage(originalFile)
@@ -122,13 +116,16 @@ export default function ImagePicker({ value, onChange, label = 'Cover / Thumbnai
       const data = await res.json()
       if (data.success && data.url) {
         finalUrl = data.url
+      } else if (data.error) {
+        lastError = data.error
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[ImagePicker API Upload Notice]:', err)
+      lastError = err?.message || 'Upload failed'
     }
 
-    // 2. Try direct client-side Supabase Storage upload
-    if (!finalUrl) {
+    // 2. Try direct client-side Supabase Storage upload (skip if quota error already detected)
+    if (!finalUrl && !String(lastError || '').includes('exceed_cached_egress_quota')) {
       const fileName = `${Date.now()}-${originalFile.name.replace(/\s+/g, '-')}`
       const filePath = `uploads/${fileName}`
       try {
@@ -136,18 +133,18 @@ export default function ImagePicker({ value, onChange, label = 'Cover / Thumbnai
         if (!error) {
           const { data } = supabase.storage.from('media').getPublicUrl(filePath)
           if (data?.publicUrl) finalUrl = data.publicUrl
+        } else {
+          lastError = error.message
         }
       } catch (err) {}
     }
 
-    // 3. Fallback to high-reliability compressed Data URL so upload NEVER fails regardless of network or storage policies
     if (!finalUrl) {
-      try {
-        const compressed = await compressImage(originalFile)
-        finalUrl = await fileToDataUrl(compressed)
-      } catch {
-        finalUrl = await fileToDataUrl(originalFile)
-      }
+      setUploadError(
+        lastError || 'Cloud image upload failed. Please check Supabase Storage quota or use a direct HTTPS image URL.'
+      )
+      setUploading(false)
+      return
     }
 
     if (finalUrl) {
@@ -288,6 +285,11 @@ export default function ImagePicker({ value, onChange, label = 'Cover / Thumbnai
 
             {/* Modal Body */}
             <div className="p-6 flex-1 overflow-y-auto">
+              {uploadError && (
+                <div className="mb-4 px-4 py-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-400 text-xs font-semibold">
+                  {uploadError}
+                </div>
+              )}
               {activeTab === 'upload' && (
                 <div className="space-y-4">
                   <label className="border-2 border-dashed border-[#273449] hover:border-blue-500/50 rounded-2xl p-10 flex flex-col items-center justify-center cursor-pointer bg-[#050816] group transition-colors">
